@@ -16,14 +16,60 @@ import {
 } from "lucide-react";
 import axiosInstance from "../../../lib/axiosInstance";
 
+const FILLER_WORDS = [
+  "um",
+  "uh",
+  "er",
+  "ah",
+  "like",
+  "basically",
+  "actually",
+  "you know",
+  "মানে",
+  "আসলে",
+  "ইয়ে",
+  "যাইহোক",
+];
+
+const countFillerWords = (text) => {
+  if (!text) return 0;
+  const lower = text.toLowerCase();
+  let total = 0;
+
+  for (const word of FILLER_WORDS) {
+    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(
+      `(^|\\s|[,.:!?])${escaped}(?=\\s|[,.:!?]|$)`,
+      "gi",
+    );
+    const matches = lower.match(regex);
+    if (matches) total += matches.length;
+  }
+
+  return total;
+};
+
 const Interview = () => {
   const videoRef = useRef(null);
+  const canvasRef = useRef(null);
   const streamRef = useRef(null);
   const recognitionRef = useRef(null);
   const speechRef = useRef(null);
   const answerRef = useRef("");
   const mountedRef = useRef(true);
   const listeningRef = useRef(false);
+
+  const telemetryRef = useRef({
+    startTime: 0,
+    lastSpeechTime: 0,
+    pauseCount: 0,
+    samples: 0,
+    faceDetectedSamples: 0,
+    centeredSamples: 0,
+    brightnessSum: 0,
+    motionSum: 0,
+    prevFrame: null,
+  });
 
   const [jobRole, setJobRole] = useState("Frontend Developer");
   const [language, setLanguage] = useState("bn");
@@ -44,13 +90,43 @@ const Interview = () => {
   const [speaking, setSpeaking] = useState(false);
   const [error, setError] = useState("");
 
+  const [liveTelemetry, setLiveTelemetry] = useState({
+    eyeContact: 0,
+    expression: 0,
+    fillers: 0,
+    pauses: 0,
+  });
+
   const recognitionSupported =
     typeof window !== "undefined" &&
     Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 
+  const resetQuestionTelemetry = useCallback(() => {
+    const now = Date.now();
+    telemetryRef.current = {
+      startTime: now,
+      lastSpeechTime: now,
+      pauseCount: 0,
+      samples: 0,
+      faceDetectedSamples: 0,
+      centeredSamples: 0,
+      brightnessSum: 0,
+      motionSum: 0,
+      prevFrame: null,
+    };
+    setLiveTelemetry({
+      eyeContact: 0,
+      expression: 0,
+      fillers: 0,
+      pauses: 0,
+    });
+  }, []);
+
   const updateAnswer = (value) => {
     answerRef.current = value;
     setAnswer(value);
+    const fillers = countFillerWords(value);
+    setLiveTelemetry((prev) => ({ ...prev, fillers }));
   };
 
   const stopSpeech = useCallback(() => {
@@ -65,9 +141,7 @@ const Interview = () => {
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
-      } catch (err) {
-        console.error("Recognition stop error:", err);
-      }
+      } catch {}
     }
   }, []);
 
@@ -128,7 +202,6 @@ const Interview = () => {
       };
 
       setError(messages[err.name] || err.message || "Unable to access camera.");
-
       setCameraOn(false);
     }
   }, []);
@@ -138,7 +211,6 @@ const Interview = () => {
 
     return () => {
       mountedRef.current = false;
-
       listeningRef.current = false;
 
       if (recognitionRef.current) {
@@ -149,10 +221,7 @@ const Interview = () => {
       window.speechSynthesis?.cancel();
 
       if (streamRef.current) {
-        streamRef.current.getTracks().forEach((track) => {
-          track.stop();
-        });
-
+        streamRef.current.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
       }
     };
@@ -167,9 +236,7 @@ const Interview = () => {
     }
 
     video.srcObject = stream;
-
-    video.play().catch((err) => {
-      console.error("Camera playback error:", err);
+    video.play().catch(() => {
       setError("Unable to display camera preview.");
     });
 
@@ -178,11 +245,102 @@ const Interview = () => {
     };
   }, [status, cameraOn]);
 
+  useEffect(() => {
+    if (status !== "active" || !cameraOn) return;
+
+    const detector =
+      typeof window !== "undefined" && "FaceDetector" in window
+        ? new window.FaceDetector({ fastMode: true, maxFaces: 1 })
+        : null;
+
+    const canvas = canvasRef.current || document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 120;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+    const interval = setInterval(async () => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || !ctx) return;
+
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const data = frame.data;
+
+      let brightness = 0;
+      for (let i = 0; i < data.length; i += 16) {
+        brightness += (data[i] + data[i + 1] + data[i + 2]) / 3;
+      }
+      brightness /= data.length / 16;
+
+      let motion = 0;
+      const prev = telemetryRef.current.prevFrame;
+      if (prev) {
+        for (let i = 0; i < data.length; i += 16) {
+          motion += Math.abs(data[i] - prev[i]);
+        }
+        motion /= data.length / 16;
+      }
+      telemetryRef.current.prevFrame = new Uint8ClampedArray(data);
+
+      let faceDetected = false;
+      let centered = false;
+
+      if (detector) {
+        try {
+          const faces = await detector.detect(canvas);
+          if (faces.length > 0) {
+            faceDetected = true;
+            const box = faces[0].boundingBox;
+            const cx = box.x + box.width / 2;
+            const cy = box.y + box.height / 2;
+            if (
+              cx > canvas.width * 0.25 &&
+              cx < canvas.width * 0.75 &&
+              cy > canvas.height * 0.2 &&
+              cy < canvas.height * 0.85
+            ) {
+              centered = true;
+            }
+          }
+        } catch {}
+      } else {
+        faceDetected = brightness > 35;
+        centered = brightness > 45 && motion < 28;
+      }
+
+      const t = telemetryRef.current;
+      t.samples += 1;
+      if (faceDetected) t.faceDetectedSamples += 1;
+      if (centered) t.centeredSamples += 1;
+      t.brightnessSum += brightness;
+      t.motionSum += motion;
+
+      const eyeContact = Math.round(
+        ((t.faceDetectedSamples * 0.4 + t.centeredSamples * 0.6) / t.samples) *
+          100,
+      );
+      const avgBrightness = t.brightnessSum / t.samples;
+      const avgMotion = t.motionSum / t.samples;
+      const lightingFactor =
+        avgBrightness > 40 && avgBrightness < 235 ? 85 : 55;
+      const stabilityFactor = avgMotion < 22 ? 85 : 60;
+      const expression = Math.round(
+        lightingFactor * 0.45 + stabilityFactor * 0.55,
+      );
+
+      setLiveTelemetry((prevState) => ({
+        ...prevState,
+        eyeContact: Math.max(0, Math.min(100, eyeContact)),
+        expression: Math.max(0, Math.min(100, expression)),
+      }));
+    }, 900);
+
+    return () => clearInterval(interval);
+  }, [status, cameraOn]);
+
   const speakQuestion = useCallback(
     (text, lang = language) => {
-      if (!text || !("speechSynthesis" in window)) {
-        return;
-      }
+      if (!text || !("speechSynthesis" in window)) return;
 
       window.speechSynthesis.cancel();
       const speech = new SpeechSynthesisUtterance(text);
@@ -194,10 +352,7 @@ const Interview = () => {
       const selectedVoice = voices.find((voice) =>
         voice.lang.toLowerCase().startsWith(lang),
       );
-
-      if (selectedVoice) {
-        speech.voice = selectedVoice;
-      }
+      if (selectedVoice) speech.voice = selectedVoice;
 
       speech.onstart = () => setSpeaking(true);
       speech.onend = () => setSpeaking(false);
@@ -228,6 +383,7 @@ const Interview = () => {
       setQuestion(data.question);
       setQuestionIndex(data.currentQuestionIndex);
       updateAnswer("");
+      resetQuestionTelemetry();
       setResult(null);
       setStatus("active");
 
@@ -267,24 +423,22 @@ const Interview = () => {
       const permissionStream = await navigator.mediaDevices.getUserMedia({
         audio: true,
       });
-
       permissionStream.getTracks().forEach((track) => track.stop());
 
       const SpeechRecognition =
         window.SpeechRecognition || window.webkitSpeechRecognition;
-
       if (!SpeechRecognition) {
         throw new Error("Speech recognition is unavailable in this browser.");
       }
 
       const recognition = new SpeechRecognition();
-
       recognition.lang = language === "bn" ? "bn-BD" : "en-US";
       recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = 1;
 
       let finalized = answerRef.current.trim();
+      telemetryRef.current.lastSpeechTime = Date.now();
 
       recognition.onstart = () => {
         listeningRef.current = true;
@@ -293,12 +447,22 @@ const Interview = () => {
       };
 
       recognition.onresult = (event) => {
+        const now = Date.now();
+        const gapSec = (now - telemetryRef.current.lastSpeechTime) / 1000;
+        if (gapSec > 2.2) {
+          telemetryRef.current.pauseCount += 1;
+          setLiveTelemetry((prev) => ({
+            ...prev,
+            pauses: telemetryRef.current.pauseCount,
+          }));
+        }
+        telemetryRef.current.lastSpeechTime = now;
+
         let finalText = "";
         let interimText = "";
 
         for (let i = event.resultIndex; i < event.results.length; i++) {
           const transcript = event.results[i][0].transcript;
-
           if (event.results[i].isFinal) {
             finalText += transcript + " ";
           } else {
@@ -316,6 +480,10 @@ const Interview = () => {
 
         answerRef.current = combined;
         setAnswer(combined);
+        setLiveTelemetry((prev) => ({
+          ...prev,
+          fillers: countFillerWords(combined),
+        }));
       };
 
       recognition.onerror = (event) => {
@@ -368,27 +536,70 @@ const Interview = () => {
     }
   };
 
+  const buildMetricsPayload = (text) => {
+    const t = telemetryRef.current;
+    const durationSeconds = Math.max(
+      1,
+      Math.round((Date.now() - (t.startTime || Date.now())) / 1000),
+    );
+    const words = text.trim().split(/\s+/).filter(Boolean).length;
+    const wordsPerMinute = Math.round((words / durationSeconds) * 60);
+    const fillerCount = countFillerWords(text);
+
+    const eyeContactPercent =
+      cameraOn && t.samples > 0
+        ? Math.round(
+            ((t.faceDetectedSamples * 0.4 + t.centeredSamples * 0.6) /
+              t.samples) *
+              100,
+          )
+        : 0;
+
+    const avgBrightness = t.samples > 0 ? t.brightnessSum / t.samples : 0;
+    const avgMotion = t.samples > 0 ? t.motionSum / t.samples : 0;
+    const expressionScore =
+      cameraOn && t.samples > 0
+        ? Math.round(
+            (avgBrightness > 40 && avgBrightness < 235 ? 85 : 55) * 0.45 +
+              (avgMotion < 22 ? 85 : 60) * 0.55,
+          )
+        : 0;
+
+    return {
+      durationSeconds,
+      wordsPerMinute,
+      fillerCount,
+      pauseCount: t.pauseCount,
+      eyeContactPercent,
+      expressionScore,
+      cameraEnabled: cameraOn,
+    };
+  };
+
   const handleSubmitAnswer = async () => {
-    if (!interviewId || !answer.trim() || loading || listening) {
-      return;
-    }
+    if (!interviewId || !answer.trim() || loading || listening) return;
 
     setLoading(true);
     setError("");
     stopSpeech();
 
+    const trimmedAnswer = answer.trim();
+    const metricsPayload = buildMetricsPayload(trimmedAnswer);
+
     try {
       const response = await axiosInstance.post(
         `/interview/${interviewId}/answer`,
         {
-          answer: answer.trim(),
+          answer: trimmedAnswer,
           questionIndex,
+          metrics: metricsPayload,
         },
       );
 
       const data = response.data.data;
       setQuestionIndex(data.currentQuestionIndex);
       updateAnswer("");
+      resetQuestionTelemetry();
 
       if (data.completed) {
         setQuestion("");
@@ -447,6 +658,7 @@ const Interview = () => {
       setQuestion("");
       setQuestionIndex(0);
       updateAnswer("");
+      resetQuestionTelemetry();
       setResult(null);
       setStatus("setup");
     } catch (err) {
@@ -468,7 +680,6 @@ const Interview = () => {
     if (micOn) {
       stopListening();
     }
-
     setMicOn((prev) => !prev);
   };
 
@@ -578,7 +789,7 @@ const Interview = () => {
           </button>
 
           <p className="text-xs text-gray-500 text-center font-normal">
-            Camera is optional. Video is not uploaded.
+            Camera & speech telemetry are analyzed locally in your browser.
           </p>
         </div>
       </div>
@@ -596,15 +807,43 @@ const Interview = () => {
             </h1>
           </div>
 
-          <div className="bg-[#EEF2FF] rounded-2xl text-center p-8 border border-indigo-100">
+          <div className="bg-[#EEF2FF] rounded-2xl text-center p-8 border border-indigo-100 space-y-4">
             <p className="text-sm font-semibold text-[#6366F1]">
               Final Interview Score
             </p>
-            <h2 className="text-6xl font-bold text-[#1E2640] mt-3">
+            <h2 className="text-6xl font-bold text-[#1E2640]">
               {result.finalScore}
               <span className="text-2xl text-gray-400">/100</span>
             </h2>
-            <p className="text-sm text-gray-600 mt-5 leading-relaxed font-normal">
+
+            <div className="grid grid-cols-3 gap-3 max-w-xl mx-auto pt-2">
+              <div className="bg-white rounded-xl p-3 border border-indigo-100">
+                <p className="text-[11px] text-gray-500 font-semibold">
+                  Content
+                </p>
+                <p className="text-lg font-bold text-[#1E2640]">
+                  {result.contentScore ?? 0}%
+                </p>
+              </div>
+              <div className="bg-white rounded-xl p-3 border border-indigo-100">
+                <p className="text-[11px] text-gray-500 font-semibold">
+                  Fluency
+                </p>
+                <p className="text-lg font-bold text-[#1E2640]">
+                  {result.fluencyScore ?? 0}%
+                </p>
+              </div>
+              <div className="bg-white rounded-xl p-3 border border-indigo-100">
+                <p className="text-[11px] text-gray-500 font-semibold">
+                  Expression
+                </p>
+                <p className="text-lg font-bold text-[#1E2640]">
+                  {result.expressionScore ?? 0}%
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm text-gray-600 leading-relaxed font-normal">
               {result.overallFeedback}
             </p>
           </div>
@@ -617,7 +856,7 @@ const Interview = () => {
                   key={index}
                   className="text-sm text-gray-700 mb-2 font-normal"
                 >
-                  • {item}
+                  - {item}
                 </p>
               ))}
             </div>
@@ -631,7 +870,7 @@ const Interview = () => {
                   key={index}
                   className="text-sm text-gray-700 mb-2 font-normal"
                 >
-                  • {item}
+                  - {item}
                 </p>
               ))}
             </div>
@@ -655,6 +894,26 @@ const Interview = () => {
                     {item.score}/100
                   </span>
                 </div>
+
+                <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                  <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700">
+                    Content: {item.contentScore ?? 0}%
+                  </span>
+                  <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700">
+                    Fluency: {item.fluencyScore ?? 0}%
+                  </span>
+                  <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700">
+                    Expression: {item.expressionScore ?? 0}%
+                  </span>
+                  {item.metrics && (
+                    <span className="px-2.5 py-1 rounded-md bg-slate-100 text-slate-700">
+                      Fillers: {item.metrics.fillerCount} | Pauses:{" "}
+                      {item.metrics.pauseCount} | Eye:{" "}
+                      {item.metrics.eyeContactPercent}%
+                    </span>
+                  )}
+                </div>
+
                 <p className="text-sm text-gray-600 font-normal">
                   <strong>Your Answer:</strong> {item.answer}
                 </p>
@@ -896,6 +1155,38 @@ const Interview = () => {
             </p>
           </div>
 
+          <div className="bg-[#F8F9FD] rounded-xl p-4 border border-gray-200/60 space-y-2.5">
+            <h4 className="text-xs font-bold uppercase text-gray-400 tracking-wider">
+              Live Delivery Telemetry
+            </h4>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="bg-white p-2.5 rounded-lg border border-gray-200/60">
+                <span className="text-gray-400 block">Eye Contact</span>
+                <span className="font-bold text-[#1E2640]">
+                  {cameraOn ? `${liveTelemetry.eyeContact}%` : "Off"}
+                </span>
+              </div>
+              <div className="bg-white p-2.5 rounded-lg border border-gray-200/60">
+                <span className="text-gray-400 block">Expression</span>
+                <span className="font-bold text-[#1E2640]">
+                  {cameraOn ? `${liveTelemetry.expression}%` : "Off"}
+                </span>
+              </div>
+              <div className="bg-white p-2.5 rounded-lg border border-gray-200/60">
+                <span className="text-gray-400 block">Filler Words</span>
+                <span className="font-bold text-[#1E2640]">
+                  {liveTelemetry.fillers}
+                </span>
+              </div>
+              <div className="bg-white p-2.5 rounded-lg border border-gray-200/60">
+                <span className="text-gray-400 block">Pauses</span>
+                <span className="font-bold text-[#1E2640]">
+                  {liveTelemetry.pauses}
+                </span>
+              </div>
+            </div>
+          </div>
+
           <div className="space-y-4">
             <h4 className="text-xs font-bold uppercase text-gray-400 tracking-wider">
               Interview Details
@@ -960,8 +1251,8 @@ const Interview = () => {
               AI Interview Tip
             </span>
             <p className="text-gray-300 text-xs sm:text-sm mt-1 leading-relaxed font-normal">
-              Answer clearly, explain your reasoning, and support your answers
-              with practical examples.
+              Maintain eye contact with the camera, minimize filler words, and
+              support your answers with practical examples.
             </p>
           </div>
         </div>
