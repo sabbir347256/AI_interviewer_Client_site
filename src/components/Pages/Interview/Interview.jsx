@@ -920,6 +920,15 @@ const Interview = () => {
                 <p className="text-sm text-gray-600 font-normal">
                   <strong>AI Feedback:</strong> {item.feedback}
                 </p>
+
+                {item.suggestedAnswer && (
+                  <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-3.5 text-sm text-[#1E2640] leading-relaxed">
+                    <strong className="text-[#4F46E5] block mb-1">
+                      Suggested Answer:
+                    </strong>
+                    <span>{item.suggestedAnswer}</span>
+                  </div>
+                )}
               </div>
             ))}
           </div>

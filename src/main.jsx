@@ -16,6 +16,7 @@ import Underconstraction from "./components/Pages/utilies/Underconstraction";
 import AuthPage from "./components/Pages/Authentication/AuthPage/AuthPage";
 import Landing from "./components/Pages/Landing/Landing";
 import { AuthProvider } from "./components/AuthProvider/CreateContext";
+import UsersManagement from "./components/Pages/AdminAndAgentDashBoard/User/UsersManagement";
 
 const queryClient = new QueryClient();
 
@@ -56,6 +57,10 @@ const router = createBrowserRouter([
           {
             path: "/talent",
             element: <Talent></Talent>,
+          },
+          {
+            path: "/users",
+            element: <UsersManagement></UsersManagement>
           },
         ],
       },

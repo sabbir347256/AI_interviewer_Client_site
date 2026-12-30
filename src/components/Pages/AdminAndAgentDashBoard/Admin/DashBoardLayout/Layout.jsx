@@ -4,6 +4,7 @@ import {
   Menu,
   X,
   User,
+  Users,
   ChevronDown,
   MessagesSquare,
   Brain,
@@ -13,13 +14,13 @@ import {
   Bell,
 } from "lucide-react";
 
-import { useContext, useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router";
 import toast, { Toaster } from "react-hot-toast";
 import { AuthProvider } from "../../../../AuthProvider/CreateContext";
 import axiosInstance from "../../../../../lib/axiosInstance";
 
-const navigation = [
+const baseNavigation = [
   {
     title: "WORKSPACE",
     items: [
@@ -36,13 +37,13 @@ const pageTitles = {
   "/ai-interview": "AI Interview",
   "/insight": "Insights",
   "/talent": "Talent",
+  "/users": "Users",
   "/settings": "Settings",
   "/profile": "My Profile",
 };
 
 const Layout = () => {
   const { user } = useContext(AuthProvider);
-  const navigate = useNavigate();
   const location = useLocation();
 
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -52,8 +53,17 @@ const Layout = () => {
 
   const profileRef = useRef(null);
 
+  const isAdmin = String(user?.role || "").toUpperCase() === "ADMIN";
   const userName = user?.name || "Zaim Maulana";
   const initial = userName.charAt(0).toUpperCase();
+
+  const navigation = useMemo(() => {
+    const workspaceItems = [...baseNavigation[0].items];
+    if (isAdmin) {
+      workspaceItems.push({ path: "/users", label: "Users", icon: Users });
+    }
+    return [{ title: "WORKSPACE", items: workspaceItems }];
+  }, [isAdmin]);
 
   const currentPage =
     pageTitles[location.pathname] ||
@@ -96,37 +106,33 @@ const Layout = () => {
     };
 
     window.addEventListener("resize", handleResize);
-
     return () => window.removeEventListener("resize", handleResize);
   }, []);
 
   const handleLogout = async () => {
     if (loggingOut) return;
-
     setLoggingOut(true);
 
     try {
       await axiosInstance.post("/auth/logout");
       toast.success("Logged out successfully!");
-      window.location.assign("/");
-    } catch (error) {
-      console.error("Logout failed:", error);
+      setTimeout(() => {
+        window.location.assign("/");
+      }, 1000);
+    } catch {
       toast.error("Unable to logout. Please try again.");
       setLoggingOut(false);
     }
   };
 
-  const closeMenu = () => {
-    setMobileMenu(false);
-  };
+  const closeMenu = () => setMobileMenu(false);
 
-  const getNavClass = ({ isActive }) => {
-    return `relative flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium ${
+  const getNavClass = ({ isActive }) =>
+    `relative flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium ${
       isActive
         ? "bg-indigo-50 text-indigo-700"
         : "text-slate-600 hover:bg-slate-50"
     }`;
-  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-800">
@@ -197,11 +203,9 @@ const Layout = () => {
                 {collapsed && (
                   <div className="mb-4 border-t border-slate-100" />
                 )}
-
                 <ul className="space-y-1">
                   {group.items.map((item) => {
                     const Icon = item.icon;
-
                     return (
                       <li key={item.path}>
                         <NavLink
@@ -216,13 +220,11 @@ const Layout = () => {
                               {isActive && (
                                 <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-full bg-indigo-600" />
                               )}
-
                               <Icon
                                 size={19}
                                 className="shrink-0"
                                 strokeWidth={isActive ? 2.2 : 1.8}
                               />
-
                               {!collapsed && <span>{item.label}</span>}
                             </>
                           )}
@@ -280,11 +282,10 @@ const Layout = () => {
               onClick={() => setCollapsed((prev) => !prev)}
               className="hidden rounded-md p-2 text-slate-500 hover:bg-slate-100 lg:flex"
             >
-              {collapsed ? (
-                <ChevronLeft size={20} className="rotate-180" />
-              ) : (
-                <ChevronLeft size={20} />
-              )}
+              <ChevronLeft
+                size={20}
+                className={collapsed ? "rotate-180" : ""}
+              />
             </button>
 
             <div className="hidden h-7 w-px bg-slate-200 sm:block" />
@@ -341,24 +342,24 @@ const Layout = () => {
                     {userName}
                   </p>
                   <p className="mt-1 text-[10px] text-slate-400">
-                    Premium Member
+                    {isAdmin ? "Administrator" : "Member"}
                   </p>
                 </div>
 
-                <ChevronDown
+                {/* <ChevronDown
                   size={15}
                   className="hidden text-slate-400 sm:block"
-                />
+                /> */}
               </button>
 
-              {profileMenu && (
+              {/* {profileMenu && (
                 <div className="absolute right-0 top-full z-50 mt-2 w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
                   <div className="border-b border-slate-100 px-3 py-3">
                     <p className="truncate text-sm font-semibold text-slate-800">
                       {userName}
                     </p>
                     <p className="mt-1 text-xs text-slate-400">
-                      Premium Member
+                      {isAdmin ? "Administrator" : "Premium Member"}
                     </p>
                   </div>
 
@@ -392,7 +393,7 @@ const Layout = () => {
                     {loggingOut ? "Logging out..." : "Logout"}
                   </button>
                 </div>
-              )}
+              )} */}
             </div>
           </div>
         </header>
