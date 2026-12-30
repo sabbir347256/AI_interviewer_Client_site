@@ -5,7 +5,6 @@ import {
   X,
   User,
   Users,
-  ChevronDown,
   MessagesSquare,
   Brain,
   MessageCircleHeart,
@@ -20,16 +19,17 @@ import toast, { Toaster } from "react-hot-toast";
 import { AuthProvider } from "../../../../AuthProvider/CreateContext";
 import axiosInstance from "../../../../../lib/axiosInstance";
 
-const baseNavigation = [
-  {
-    title: "WORKSPACE",
-    items: [
-      { path: "/", label: "Dashboard", icon: LayoutDashboard },
-      { path: "/ai-interview", label: "AI Interview", icon: MessagesSquare },
-      { path: "/insight", label: "Insights", icon: Brain },
-      { path: "/talent", label: "Talent", icon: MessageCircleHeart },
-    ],
-  },
+const userNavigation = [
+  { path: "/", label: "Dashboard", icon: LayoutDashboard },
+  { path: "/ai-interview", label: "AI Interview", icon: MessagesSquare },
+  { path: "/insight", label: "Insights", icon: Brain },
+  { path: "/talent", label: "Talent", icon: MessageCircleHeart },
+];
+
+const adminNavigation = [
+  { path: "/", label: "Dashboard", icon: LayoutDashboard },
+  { path: "/talent", label: "Talent", icon: MessageCircleHeart },
+  { path: "/users", label: "Users", icon: Users },
 ];
 
 const pageTitles = {
@@ -58,11 +58,12 @@ const Layout = () => {
   const initial = userName.charAt(0).toUpperCase();
 
   const navigation = useMemo(() => {
-    const workspaceItems = [...baseNavigation[0].items];
-    if (isAdmin) {
-      workspaceItems.push({ path: "/users", label: "Users", icon: Users });
-    }
-    return [{ title: "WORKSPACE", items: workspaceItems }];
+    return [
+      {
+        title: "WORKSPACE",
+        items: isAdmin ? adminNavigation : userNavigation,
+      },
+    ];
   }, [isAdmin]);
 
   const currentPage =
@@ -345,55 +346,7 @@ const Layout = () => {
                     {isAdmin ? "Administrator" : "Member"}
                   </p>
                 </div>
-
-                {/* <ChevronDown
-                  size={15}
-                  className="hidden text-slate-400 sm:block"
-                /> */}
               </button>
-
-              {/* {profileMenu && (
-                <div className="absolute right-0 top-full z-50 mt-2 w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
-                  <div className="border-b border-slate-100 px-3 py-3">
-                    <p className="truncate text-sm font-semibold text-slate-800">
-                      {userName}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      {isAdmin ? "Administrator" : "Premium Member"}
-                    </p>
-                  </div>
-
-                  <NavLink
-                    to="/profile"
-                    onClick={() => setProfileMenu(false)}
-                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50"
-                  >
-                    <User size={17} />
-                    My Profile
-                  </NavLink>
-
-                  <NavLink
-                    to="/settings"
-                    onClick={() => setProfileMenu(false)}
-                    className="flex items-center gap-3 rounded-md px-3 py-2.5 text-sm text-slate-600 hover:bg-slate-50"
-                  >
-                    <Settings size={17} />
-                    Settings
-                  </NavLink>
-
-                  <div className="my-1 border-t border-slate-100" />
-
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    disabled={loggingOut}
-                    className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm text-red-500 hover:bg-red-50 disabled:opacity-50"
-                  >
-                    <LogOut size={17} />
-                    {loggingOut ? "Logging out..." : "Logout"}
-                  </button>
-                </div>
-              )} */}
             </div>
           </div>
         </header>
